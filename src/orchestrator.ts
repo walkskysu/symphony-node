@@ -83,13 +83,13 @@ export class Orchestrator {
     }
   }
   tick(): Promise<void> { return this.enqueue(async () => { if (!this.stopping) { await this.reload(); await this.cycle(); } }); }
-  restartIssue(id: string): Promise<void> {
+  restartIssue(id: string, revise = false): Promise<void> {
     return this.enqueue(async () => {
       await this.reload();
       if (this.stopping || !this.valid) throw new SymphonyError('service_unavailable');
       if (this.running.has(id)) throw new SymphonyError('issue_running');
       if (!this.tracker.restartIssue) throw new SymphonyError('restart_unsupported');
-      const issue = await this.tracker.restartIssue(id);
+      const issue = await this.tracker.restartIssue(id, revise);
       this.retries.delete(id); this.claimed.delete(id); this.completed.delete(id);
       this.observed.set(id, issue); this.nextPoll = 0;
       this.activities.unshift({ timestamp: new Date().toISOString(), event: 'issue_restart_requested', issue_identifier: issue.identifier });
@@ -220,7 +220,8 @@ export class Orchestrator {
       return { id: issue.id, identifier: issue.identifier, repository, title: issue.title, description: issue.description,
         url: issue.url, state: issue.state, labels: issue.labels, priority: issue.priority, status,
         updated_at: issue.updated_at, dispatchable: issue.dispatchable,
-        can_restart: config?.tracker.kind === 'github' && automation?.enabled === true && issue.state === 'open' && !this.running.has(issue.id) && status !== 'review' };
+        can_restart: config?.tracker.kind === 'github' && automation?.enabled === true && issue.state === 'open' && !this.running.has(issue.id) && status !== 'review',
+        can_revise: config?.tracker.kind === 'github' && automation?.enabled === true && issue.state === 'open' && !this.running.has(issue.id) && ['review', 'blocked'].includes(status) };
     });
     return { generated_at: new Date().toISOString(), counts: { running: this.running.size, retrying: this.retries.size },
       dashboard: { project: repositories.length > 1 ? `${repositories.length} GitHub repositories` : repositories[0]?.tracker.provider.repo ?? config?.tracker.provider.project_slug ?? 'Local workspace',

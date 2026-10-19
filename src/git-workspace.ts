@@ -34,7 +34,7 @@ export class GitWorkspace {
     const temporary = `${file}.${randomUUID()}.tmp`;
     await writeFile(temporary, JSON.stringify(this.ownership)); await rename(temporary, file);
   }
-  async prepare(base: string): Promise<void> {
+  async prepare(base: string, syncRemote = false): Promise<void> {
     if (base === this.branch) throw new SymphonyError('invalid_tracker_config', 'Base branch cannot be the Symphony issue branch');
     await this.git(['check-ref-format', '--branch', base]);
     const dotgit = path.join(this.context.workspace, '.git');
@@ -66,6 +66,13 @@ export class GitWorkspace {
       } else await this.git(['checkout', '-b', this.branch, this.ownership.baseSha!]);
     }
     if (await this.git(['branch', '--show-current']) !== this.branch) throw new SymphonyError('git_branch_mismatch', 'Workspace changed branch; refusing to overwrite local work');
+    if (syncRemote) {
+      await this.git(['fetch', '--no-tags', this.remote, `refs/heads/${this.branch}`], true);
+      if (Number(await this.git(['rev-list', '--count', 'HEAD..FETCH_HEAD']))) {
+        if (await this.git(['status', '--porcelain'])) throw new SymphonyError('git_revision_conflict', 'Remote branch advanced and local changes exist; resolve them before continuing');
+        await this.git(['merge', '--ff-only', 'FETCH_HEAD']);
+      }
+    }
     this.context.log('repository_prepared', { branch: this.branch, base });
   }
   private async guard() {
