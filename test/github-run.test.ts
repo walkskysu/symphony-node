@@ -22,6 +22,7 @@ async function fixture() {
     if (p === '/user') return response({ id: 100, login: 'symphony-bot' });
     if (p === '') return response({ full_name: 'owner/repo', default_branch: 'main' });
     if (p === '/issues/7' && method === 'GET') return response(current);
+    if (['/issues/23/comments', '/pulls/23/reviews', '/pulls/23/comments'].includes(p) && method === 'GET') return response([{ id: 77, body: 'Show an error dialog', user: { login: 'reviewer' } }]);
     if (p === '/issues/7/comments') {
       if (method === 'GET') return response(comments);
       const comment = { id: comments.length + 1, user: { id: 100 }, ...body }; comments.push(comment); return response(comment, 201);
@@ -90,4 +91,40 @@ test('automation config requires mandatory checks and distinct dispatch/review/b
   const f = await fixture();
   f.config.tracker.provider.automation.test_command = ''; assert.throws(() => githubAutomationConfig(f.config), { category: 'invalid_tracker_config' });
   f.config.tracker.provider.automation.test_command = 'npm test'; f.config.tracker.provider.automation.review_label = 'symphony'; assert.throws(() => githubAutomationConfig(f.config), { category: 'invalid_tracker_config' });
+});
+
+test('explicit revision reads feedback, checks and pushes to same PR, then recovers handoff', async () => {
+  const f = await fixture(); await f.run.prepare();
+  await f.tool('github_publish_pull_request', { title: 'Initial', summary: 'Initial implementation' });
+  f.current.labels = [{ name: 'symphony' }, { name: 'symphony:revise' }];
+  f.comments.push({ id: 50, user: { id: 2, login: 'owner' }, body: 'Show the CLI upgrade command on old version errors' });
+  const revision = f.make(); assert.equal(await revision.prepare(), true);
+  assert.match(revision.instructions, /CLI upgrade command/);
+  assert.match(revision.instructions, /Show an error dialog/);
+  assert.match(revision.instructions, /SAME PR/);
+  const publish = () => revision.tools.find(t => t.name === 'github_publish_pull_request')!.execute({ title: 'Address review', summary: 'Feedback fixed' });
+  f.failChecks(true); await assert.rejects(publish(), { category: 'checks_failed' }); assert.equal(f.pushes(), 1);
+  f.failChecks(false); const result: any = await publish();
+  assert.equal(result.updated, true); assert.equal(result.number, 23); assert.equal(f.pushes(), 2);
+  assert.equal(f.prs.length, 1); assert.equal(f.prs[0].title, 'Initial');
+  assert.deepEqual(f.current.labels, [{ name: 'symphony:review' }]);
+  f.current.labels = [{ name: 'symphony' }]; assert.equal(await f.make().prepare(), false); assert.equal(f.pushes(), 2);
+});
+
+test('revision refuses closed PR before preparation and merged PR before publication', async () => {
+  const f = await fixture(); await f.run.prepare(); await f.tool('github_publish_pull_request', { title: 'Initial', summary: 'Initial' });
+  f.current.labels = [{ name: 'symphony' }, { name: 'symphony:revise' }];
+  f.prs[0].state = 'closed'; await assert.rejects(f.make().prepare(), { category: 'revision_pr_unavailable' });
+  f.prs[0].state = 'open'; const revision = f.make(); await revision.prepare();
+  f.prs[0].merged_at = '2026-10-19T00:00:00Z';
+  await assert.rejects(revision.tools.find(t => t.name === 'github_publish_pull_request')!.execute({ title: 'Fix', summary: 'Fix' }), { category: 'revision_pr_unavailable' });
+  assert.equal(f.pushes(), 1);
+});
+
+test('unreadable screenshot blocks before model work instead of silently using text alone', async () => {
+  const f = await fixture(); f.current.body = '<img src="http://127.0.0.1/private.png">';
+  assert.equal(await f.run.prepare(), false); assert.equal(f.run.complete(), true);
+  assert.ok(f.current.labels.some((l: any) => l.name === 'symphony:blocked'));
+  assert.match(f.comments[0].body, /screenshot unavailable/); assert.equal(f.pushes(), 0);
+  await f.run.dispose();
 });

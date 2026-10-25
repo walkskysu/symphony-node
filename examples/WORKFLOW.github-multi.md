@@ -10,6 +10,7 @@ tracker:
     repositories:
       - walkskysu/space-tetris
       - walkskysu/AIAppNest
+      - walkskysu/handraw-style-codex
       - repo: walkskysu/symphony-node
         automation:
           test_command: npm.cmd test

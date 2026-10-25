@@ -26,7 +26,7 @@ export const runAgent: Run = async (issue, attempt, workflow, tracker, signal, e
     await client.start(`${issue.identifier}: ${issue.title}`);
     for (let turn = 1; turn <= workflow.config.agent.max_turns; turn++) {
       signal.throwIfAborted();
-      await client.runTurn(turn === 1 ? prompt : `Continue work on ${issue.identifier} using the existing thread context. Check progress and finish the workflow handoff. Continuation ${turn}/${workflow.config.agent.max_turns}.`);
+      await client.runTurn(turn === 1 ? prompt : `Continue work on ${issue.identifier} using the existing thread context. Check progress and finish the workflow handoff. Continuation ${turn}/${workflow.config.agent.max_turns}.`, turn === 1 ? integration?.images : []);
       if (integration?.complete()) break;
       const refreshed = (await tracker.fetchByIds([issue.id]))[0];
       if (!refreshed || !eligible(refreshed, workflow)) return;
@@ -44,6 +44,6 @@ export const runAgent: Run = async (issue, attempt, workflow, tracker, signal, e
     throw error;
   } finally {
     attemptAbort.abort();
-    try { await client?.close(); } finally { if (workspace) await manager.hook('after_run', workspace); }
+    try { await client?.close(); } finally { try { await integration?.dispose?.(); } finally { if (workspace) await manager.hook('after_run', workspace); } }
   }
 };

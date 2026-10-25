@@ -74,3 +74,10 @@ test('canceling a session aborts an in-flight host tool before shutdown complete
     await active; session.abort(); await rejected; await client.close(); assert.equal(toolAbort.signal.aborted, true);
   } finally { await client.close(); }
 });
+
+test('turn input transmits screenshots as localImage with source captions', async () => {
+  const root = await temp(), w = workflow(root); w.config.codex.command = fakeCommand('images');
+  const client = new AppServer(w.config, root, new AbortController().signal, () => {});
+  try { await client.start('Images'); await client.runTurn('Written requirement', [{path:'C:/screenshots/reference.png',source:'Issue #7'}]); }
+  finally { await client.close(); }
+});

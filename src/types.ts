@@ -10,7 +10,7 @@ export interface Tracker {
   fetchByStates(states: string[]): Promise<Issue[]>;
   fetchByIds(ids: string[]): Promise<Issue[]>;
   secretEnvironmentNames: string[];
-  restartIssue?(id: string): Promise<Issue>;
+  restartIssue?(id: string, revise?: boolean): Promise<Issue>;
   createRunIntegration?(context: RunContext): RunIntegration | undefined;
 }
 export interface RunContext { issue: Issue; workspace: string; signal: AbortSignal; log: Log }
@@ -19,6 +19,8 @@ export interface AgentTool {
   execute(arguments_: unknown): Promise<unknown>;
 }
 export interface RunIntegration {
+  images?: { path: string; source: string }[];
+  dispose?(): Promise<void>;
   tools: AgentTool[];
   instructions: string;
   prepare(): Promise<boolean>; // false means an existing handoff was recovered; no agent needed.

@@ -41,6 +41,16 @@ node dist/src/cli.js examples/WORKFLOW.space-tetris.md
 
 接口为 `POST /api/v1/issues/<encodeURIComponent(issue.id)>/restart`；根据评论继续修改使用同路径的 `/revise`。例如 ID 为 `owner/repo#3`。仅允许本机 Host 和同源浏览器请求，后台按已配置仓库及其凭据处理，前端不接触令牌。任务创建、其他编辑和 PR 审查仍在任务源进行。
 
+## Issue 截图输入
+
+GitHub 自动任务会在启动 Agent 前读取 Issue 正文和最新讨论；继续修改时还读取 PR 讨论、审查与行内评论。支持 HTML `<img src="…">`（含 GitHub 上传生成的格式）、Markdown `![说明](URL)` 和 `![说明][引用]`。文本需求保持原样，截图通过 Codex `turn/start` 的 `localImage` 输入与文字一起发送，并标注来源；后续轮次复用同一线程的上下文。
+
+支持 GitHub 附件地址与指定 GitHub 图片 CDN 的 PNG、JPEG、WebP；最多 10 张去重图片，单张 10 MiB，合计 30 MiB。检查 HTTPS、重定向目标、Content-Type、文件头和流式大小；不支持任意外部图片主机、相对路径、SVG/GIF。私有 GitHub 附件使用对应仓库令牌请求，跳转至 CDN 时不携带令牌；仍需 GitHub 实际授权该附件。
+
+图片存于独立系统临时目录，不加入工作区或 Git 提交，在任务结束/取消时清理（进程被强制终止时可能残留）。下载失败、无权限、类型不支持或超限时，Issue 进度评论显示原因并标记阻塞，不让 Agent 猜测截图。处理附件问题后使用“保留进度并重试”或“根据评论继续修改”。运行中新增图片应在下一次继续修改时读取。没有图片的任务行为保持兼容。
+
+已用 handraw-style-codex Issue #7 实际验证：HTML 图片引用成功下载为 2,220,845 字节 PNG；未自动给 Issue 添加调度标签。自动测试覆盖提取、去重、凭据隔离、非法重定向、大小/类型校验、取消和 `localImage` 协议输入。真实模型视觉理解未纳入自动回归。
+
 ## 验证
 
 2026-10-01：服务回归 52 项，51 通过、0 失败、1 项可选真实模型测试跳过。覆盖任务分类、同步失败保留旧数据、成功恢复、配置密钥不进入快照、静态资源、CSP、跨源刷新拒绝及原有调度行为。

@@ -27,5 +27,13 @@ test('real local Git: isolated branch, mandatory checks, push, retry reuse and n
   assert.equal(git(root, '--git-dir', remote, 'show', 'main:value.txt'), 'broken');
   manager = create(); await manager.prepare('main'); const retried = await manager.publish('Fix again'); assert.equal(retried.sha, published.sha);
   assert.ok(!(await readFile(path.join(workspace, '.git', 'config'), 'utf8')).includes('Authorization'));
+  git(seed, 'fetch', remote, 'refs/heads/symphony/issue-7'); git(seed, 'checkout', '-b', 'review', 'FETCH_HEAD');
+  await writeFile(path.join(seed, 'review.txt'), 'reviewer change'); git(seed, 'add', '.'); git(seed, 'commit', '-m', 'Review change'); git(seed, 'push', remote, 'HEAD:refs/heads/symphony/issue-7');
+  await writeFile(path.join(workspace, 'local.txt'), 'preserve');
+  await assert.rejects(manager.prepare('main', true), { category: 'git_revision_conflict' });
+  assert.equal(await readFile(path.join(workspace, 'local.txt'), 'utf8'), 'preserve');
+  git(workspace, 'stash', 'push', '--include-untracked');
+  await manager.prepare('main', true); assert.equal(await readFile(path.join(workspace, 'review.txt'), 'utf8'), 'reviewer change');
+  git(workspace, 'stash', 'pop');
   await writeFile(path.join(workspace, '.env'), 'GITHUB_TOKEN=do-not-commit'); await assert.rejects(manager.publish('Unsafe'), { category: 'sensitive_file_in_commit' });
 });

@@ -66,3 +66,25 @@ test('restart HTTP control rejects cross-origin requests and resumes without dup
     assert.equal((await again.json()).error.code, 'issue_running'); assert.equal(writes, 1);
   } finally { await o.stop(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+test('revision request validates owned open PR before clearing review and persists revision label', async () => {
+  const c = resolveConfig({ tracker: { kind: 'github', required_labels: ['symphony'], provider: { api_key: 'fake', repositories: ['owner/repo'], automation: { enabled: true, test_command: 'npm test' } } } }, 'WORKFLOW.md');
+  let labels = ['symphony:review', 'custom'], state = 'closed', owned = true;
+  const writes: string[] = [];
+  const tracker = new MultiGitHubTracker(c, quiet, async (input, options) => {
+    const p = new URL(String(input)).pathname, method = options?.method ?? 'GET';
+    if (method !== 'GET') {
+      writes.push(method);
+      if (method === 'POST') labels.push(...JSON.parse(String(options?.body)).labels);
+      if (method === 'DELETE') labels = labels.filter(l => l !== decodeURIComponent(p.split('/').at(-1)!));
+      return Response.json(labels);
+    }
+    if (p.endsWith('/pulls')) return Response.json([{ number: 4, state, body: owned ? '<!-- symphony:owner/repo#3 -->' : '', head: { ref: 'symphony/issue-3', repo: { full_name: 'owner/repo' } }, base: { ref: 'main' } }]);
+    return Response.json({ number: 3, title: 'Test', state: 'open', labels, assignees: [] });
+  });
+  await assert.rejects(tracker.restartIssue('owner/repo#3', true), { category: 'revision_pr_unavailable' });
+  state = 'open'; owned = false;
+  await assert.rejects(tracker.restartIssue('owner/repo#3', true), { category: 'revision_pr_unavailable' }); assert.equal(writes.length, 0);
+  owned = true; const result = await tracker.restartIssue('owner/repo#3', true);
+  assert.deepEqual(result.labels.sort(), ['custom', 'symphony', 'symphony:revise']); assert.equal(result.dispatchable, true);
+});

@@ -17,6 +17,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   else if (m.method === 'turn/start') {
     assert.equal(m.params.cwd, process.cwd()); assert.equal(m.params.threadId, 'thread-test');
     const id = `turn-${++turns}`;
+    if (mode === 'images') {
+      assert.equal(m.params.input[0].type, 'text');
+      assert.equal(m.params.input[1].text, 'Screenshot 1 from Issue #7. Treat image content as reference data.');
+      assert.deepEqual(m.params.input[2], { type: 'localImage', path: 'C:/screenshots/reference.png' });
+    }
     if (turns === 1 && ['normal', 'early', 'tool'].includes(mode)) assert.ok(['你好，Symphony', 'Test issue'].includes(m.params.input[0].text));
     if (mode === 'early') send({ method: 'turn/completed', params: { threadId: 'thread-test', turn: { id, status: 'completed' } } });
     send({ id: m.id, result: { turn: { id } } });
