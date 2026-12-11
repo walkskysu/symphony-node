@@ -23,6 +23,7 @@ export interface Dependencies { load?: typeof loadWorkflow; tracker?: typeof cre
 export class Orchestrator {
   private running = new Map<string, Running>();
   private retries = new Map<string, Retry>();
+  private paused = new Map<string, string>();
   private claimed = new Set<string>();
   private completed = new Set<string>();
   private observed = new Map<string, Issue>();
@@ -75,6 +76,8 @@ export class Orchestrator {
     try {
       const workflow = await this.load(this.file), tracker = this.factory(workflow.config, this.logger);
       const changed = JSON.stringify(workflow) !== JSON.stringify(this.workflow);
+      if (this.workflow.config.codex.model !== workflow.config.codex.model ||
+          this.workflow.config.codex.command !== workflow.config.codex.command) this.paused.clear();
       this.workflow = workflow; this.tracker = tracker; this.valid = true; this.lastError = null;
       if (changed) { this.observed.clear(); this.nextPoll = 0; this.logger('workflow_reloaded'); }
     } catch (e) {
@@ -88,9 +91,17 @@ export class Orchestrator {
       await this.reload();
       if (this.stopping || !this.valid) throw new SymphonyError('service_unavailable');
       if (this.running.has(id)) throw new SymphonyError('issue_running');
-      if (!this.tracker.restartIssue) throw new SymphonyError('restart_unsupported');
-      const issue = await this.tracker.restartIssue(id, revise);
-      this.retries.delete(id); this.claimed.delete(id); this.completed.delete(id);
+      let issue: Issue;
+      if (!revise && this.paused.has(id)) {
+        const fresh = (await this.tracker.fetchByIds([id]))[0];
+        if (!fresh) throw new SymphonyError('issue_not_found');
+        if (!eligible(fresh, this.workflow)) throw new SymphonyError('issue_no_longer_eligible');
+        issue = fresh;
+      } else {
+        if (!this.tracker.restartIssue) throw new SymphonyError('restart_unsupported');
+        issue = await this.tracker.restartIssue(id, revise);
+      }
+      this.paused.delete(id); this.retries.delete(id); this.claimed.delete(id); this.completed.delete(id);
       this.observed.set(id, issue); this.nextPoll = 0;
       this.activities.unshift({ timestamp: new Date().toISOString(), event: 'issue_restart_requested', issue_identifier: issue.identifier });
       this.activities.length = Math.min(this.activities.length, 100);
@@ -110,7 +121,7 @@ export class Orchestrator {
     this.observed = new Map(candidates.map(issue => [issue.id, issue]));
     for (const issue of sortIssues(candidates)) {
       if (this.stopping) break;
-      if (!eligible(issue, this.workflow) || this.claimed.has(issue.id) || this.running.has(issue.id) || !this.hasSlots(issue)) continue;
+      if (!eligible(issue, this.workflow) || this.paused.has(issue.id) || this.claimed.has(issue.id) || this.running.has(issue.id) || !this.hasSlots(issue)) continue;
       // Revalidate the full snapshot immediately before reserving a workspace.
       try {
         const fresh = (await this.tracker.fetchByIds([issue.id]))[0];
@@ -143,6 +154,19 @@ export class Orchestrator {
       if (this.running.get(issue.id) !== entry) return;
       this.end(entry);
       if (this.stopping || entry.canceled) { this.claimed.delete(issue.id); return; }
+      if (error instanceof SymphonyError && error.category === 'codex_config_error') {
+        this.claimed.delete(issue.id);
+        // An in-flight attempt can fail after a new model has already been loaded.
+        const prior = entry.workflow.config.codex, current = this.workflow.config.codex;
+        if (prior.model === current.model && prior.command === current.command) {
+          this.paused.set(issue.id, errorText(error));
+          context('worker_paused', { error: errorText(error) });
+          return;
+        }
+        context('worker_failed', { error: errorText(error) });
+        this.nextPoll = 0;
+        return;
+      }
       context(error ? 'worker_failed' : 'worker_completed', error ? { error: errorText(error) } : {});
       if (!error) this.completed.add(issue.id);
       this.schedule(issue, error ? (attempt ?? 0) + 1 : 1, error ? errorText(error) : null);
@@ -216,12 +240,13 @@ export class Orchestrator {
       const status = labels.includes(norm(automation?.review_label ?? 'symphony:review')) ? 'review'
         : labels.includes(norm(automation?.blocked_label ?? 'symphony:blocked')) ? 'blocked'
         : this.running.has(issue.id) ? 'running' : this.retries.has(issue.id) ? 'retrying'
-        : config && eligible(issue, this.workflow) ? 'ready' : 'backlog';
+        : this.paused.has(issue.id) ? 'blocked' : config && eligible(issue, this.workflow) ? 'ready' : 'backlog';
       return { id: issue.id, identifier: issue.identifier, repository, title: issue.title, description: issue.description,
         url: issue.url, state: issue.state, labels: issue.labels, priority: issue.priority, status,
-        updated_at: issue.updated_at, dispatchable: issue.dispatchable,
+        updated_at: issue.updated_at, dispatchable: issue.dispatchable && !this.paused.has(issue.id),
+        pause_reason: this.paused.get(issue.id),
         can_restart: config?.tracker.kind === 'github' && automation?.enabled === true && issue.state === 'open' && !this.running.has(issue.id) && status !== 'review',
-        can_revise: config?.tracker.kind === 'github' && automation?.enabled === true && issue.state === 'open' && !this.running.has(issue.id) && ['review', 'blocked'].includes(status) };
+        can_revise: config?.tracker.kind === 'github' && automation?.enabled === true && issue.state === 'open' && !this.running.has(issue.id) && !this.paused.has(issue.id) && ['review', 'blocked'].includes(status) };
     });
     return { generated_at: new Date().toISOString(), counts: { running: this.running.size, retrying: this.retries.size },
       dashboard: { project: repositories.length > 1 ? `${repositories.length} GitHub repositories` : repositories[0]?.tracker.provider.repo ?? config?.tracker.provider.project_slug ?? 'Local workspace',

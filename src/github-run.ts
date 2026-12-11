@@ -168,7 +168,13 @@ export class GitHubRun implements RunIntegration {
   complete(): boolean { return this.done; }
   async failed(error: unknown, signal = this.context.signal): Promise<void> {
     if (this.done || signal.aborted) return;
-    try { await this.progress('Attempt failed — retry scheduled', `The current attempt failed (${error instanceof SymphonyError ? error.category : 'worker_failed'}). Symphony will retry; inspect local logs for details.`, signal); }
+    try {
+      if (error instanceof SymphonyError && error.category === 'codex_config_error') {
+        await this.progress('Paused — Codex configuration', 'Check the local Symphony logs and correct the model or credentials before restarting this issue.', signal);
+      } else {
+        await this.progress('Attempt failed — retry scheduled', `The current attempt failed (${error instanceof SymphonyError ? error.category : 'worker_failed'}). Symphony will retry; inspect local logs for details.`, signal);
+      }
+    }
     catch { this.context.log('failure_comment_failed'); }
   }
 }

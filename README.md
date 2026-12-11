@@ -154,6 +154,20 @@ CLI 在启动时自动读取当前工作目录下的 `.env`，不存在时继续
 
 默认策略为 `approval_policy: never`、`thread_sandbox: workspace-write`、`turn_sandbox_policy: { type: workspaceWrite }`。这表示 Agent 不能交互请求提权，执行权限仍受 Codex 沙箱限制。如果服务收到审批或用户输入请求，会失败并重试，不会自动授权。协议策略字段透传给 Codex，不硬编码完整枚举。
 
+### 单独指定 Symphony 的模型
+
+在工作流已有的 `codex` 配置下添加 `model`。例如，Windows 全局安装的 CLI 可使用以下设置。
+
+```yaml
+codex:
+  command: 'codex.cmd app-server'
+  model: gpt-6.2-astra
+```
+
+省略 `model` 时沿用 CLI 默认模型。指定后，Symphony 在创建会话和每轮请求时传入该模型，不修改全局配置。工作流热加载只影响新任务，正在运行的会话沿用原配置。
+
+模型不存在、账户无权使用该模型或 API 密钥明确无效时，Symphony 记录 `worker_paused`，将该 Issue 放入看板的“需处理”栏，并在详情中显示脱敏后的原因。暂停保存在进程内，不添加 GitHub 标签。修改工作流的 `codex.model` 或 `codex.command` 后会自动重新调度符合条件的任务。修复全局登录或凭据后，可在看板点击“重新处理”或重启服务。网络中断、限流等临时故障仍按退避策略重试。
+
 ## 状态与日志
 
 - `GET /`：每 5 秒刷新的人类可读状态页。

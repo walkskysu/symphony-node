@@ -10,6 +10,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (mode !== 'read-timeout') send({ id: m.id, result: { userAgent: 'test' } });
   } else if (m.method === 'initialized') { assert.ok(initialized); acknowledged = true;
   } else if (m.method === 'thread/start') {
+    if (mode === 'model-error') assert.equal(m.params.model, 'example-model');
+    if (mode === 'normal') assert.ok(!Object.hasOwn(m.params, 'model'));
     assert.ok(acknowledged); assert.equal(m.params.cwd, process.cwd()); assert.equal(m.params.sandbox, 'workspace-write');
     if (mode.startsWith('host-tool')) assert.equal(m.params.dynamicTools[0].type, 'function');
     send({ id: m.id, result: { thread: { id: 'thread-test' } } });
@@ -17,6 +19,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   else if (m.method === 'turn/start') {
     assert.equal(m.params.cwd, process.cwd()); assert.equal(m.params.threadId, 'thread-test');
     const id = `turn-${++turns}`;
+    if (mode === 'model-error') {
+      assert.equal(m.params.model, 'example-model');
+      const message = JSON.stringify({ status: 400, error: { code: 'model_not_found', subreason: 'model_not_in_accessible_catalog', message: 'Unavailable model example-model' } });
+      send({ method: 'turn/completed', params: { threadId: 'thread-test', turn: { id, status: 'failed', error: { message } } } });
+      send({ id: m.id, result: { turn: { id } } }); return;
+    }
     if (mode === 'images') {
       assert.equal(m.params.input[0].type, 'text');
       assert.equal(m.params.input[1].text, 'Screenshot 1 from Issue #7. Treat image content as reference data.');

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { AppServer } from '../src/app-server.js';
+import { codexError } from '../src/codex-error.js';
+import { resolveConfig } from '../src/workflow.js';
 import { runAgent } from '../src/runner.js';
 import type { AgentEvent } from '../src/types.js';
 import { temp, workflow, issue, quiet } from './helpers.js';
@@ -24,6 +26,25 @@ for (const mode of ['normal', 'early', 'tool', 'silence', 'failure', 'input', 'a
     } finally { await client.close(); }
   });
 }
+test('model override reaches thread and turn; early nested model failure retains diagnostics', async () => {
+  const root = await temp();
+  const config = (model: unknown) => resolveConfig({ tracker: workflow(root).config.tracker, codex: { command: fakeCommand('model-error'), model } }, path.join(root, 'WORKFLOW.md'));
+  for (const bad of [null, 42, ' ', 'two words']) assert.throws(() => config(bad), /codex.model/);
+  const client = new AppServer(config(' example-model '), root, new AbortController().signal, quiet);
+  try {
+    await client.start('Test');
+    await assert.rejects(client.runTurn('hello'), { category: 'codex_config_error', message: /HTTP 400.*model_not_found.*model_not_in_accessible_catalog.*Unavailable model example-model/ });
+  } finally { await client.close(); }
+});
+test('transient errors stay retryable and only bounded, sanitized diagnostics reach logs', () => {
+  const error = codexError({ message: 'HTTP 429 sk-private https://user:pass@example.org/?token=hidden\nAuthorization: Bearer secret\n' + 'x'.repeat(3000) }, 'turn_failed');
+  assert.equal(error.category, 'turn_failed');
+  assert.match(error.message, /HTTP 429/);
+  assert.doesNotMatch(error.message, /private|pass|hidden|secret|\n/);
+  assert.ok(error.message.length <= 1500);
+  assert.equal(codexError({ message: 'The model is temporarily unavailable' }, 'turn_failed').category, 'turn_failed');
+  assert.equal(codexError({ message: 'Invalid API key' }, 'response_error').category, 'codex_config_error');
+});
 test('runner performs multiple turns in the same session and exits on handoff', { timeout: 15000 }, async () => {
   const root = await temp(), w = workflow(root), events: AgentEvent[] = []; let reads = 0;
   w.config.codex.command = fakeCommand('normal');

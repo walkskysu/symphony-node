@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { launch, killTree } from './process.js';
+import { codexError } from './codex-error.js';
 import { SymphonyError, errorText, type AgentEvent, type AgentTool } from './types.js';
 import type { Config } from './workflow.js';
 
@@ -16,7 +17,7 @@ export class AppServer {
   private onAbort: () => void;
   private closing?: Promise<void>;
   private toolQueue: Promise<void> = Promise.resolve();
-  constructor(private config: Config, private cwd: string, private signal: AbortSignal, private emit: (event: AgentEvent) => void, secrets: string[] = [], private tools: AgentTool[] = [], private onStop: () => void = () => {}) {
+  constructor(private config: Config, private cwd: string, private signal: AbortSignal, private emit: (event: AgentEvent) => void, private secrets: string[] = [], private tools: AgentTool[] = [], private onStop: () => void = () => {}) {
     signal.throwIfAborted();
     this.child = launch(config.codex.command, cwd, config.runtime.shell, secrets);
     const decoder = new StringDecoder('utf8');
@@ -61,7 +62,7 @@ export class AppServer {
     if (!params || typeof params !== 'object' || Array.isArray(params)) { this.event('malformed'); return; }
     if (!method && id !== undefined) {
       const waiting = this.pending.get(id);
-      if (waiting) { clearTimeout(waiting.timer); this.pending.delete(id); message.error ? waiting.reject(new SymphonyError('response_error', 'App-server rejected request')) : waiting.resolve(message.result); }
+      if (waiting) { clearTimeout(waiting.timer); this.pending.delete(id); message.error ? waiting.reject(codexError(message.error, 'response_error', this.secrets)) : waiting.resolve(message.result); }
       return;
     }
     if (id !== undefined && method) {
@@ -107,7 +108,8 @@ export class AppServer {
   private finishTurn(turn: any) {
     const active = this.turn; if (!active) return;
     clearTimeout(active.timer); this.turn = undefined;
-    turn.status === 'completed' ? active.resolve() : active.reject(new SymphonyError(turn.status === 'interrupted' ? 'turn_cancelled' : 'turn_failed'));
+    if (turn.status === 'completed') active.resolve();
+    else active.reject(turn.status === 'interrupted' ? new SymphonyError('turn_cancelled') : codexError(turn.error, 'turn_failed', this.secrets));
   }
   private resetSilence() {
     if (!this.turn) return;
@@ -125,6 +127,7 @@ export class AppServer {
     await this.request('initialize', { clientInfo: { name: 'symphony_node', title: 'Symphony Node', version: '0.1.0' }, ...(this.tools.length ? { capabilities: { experimentalApi: true } } : {}) });
     this.send({ method: 'initialized', params: {} });
     const result = await this.request('thread/start', { cwd: this.cwd, approvalPolicy: this.config.codex.approval_policy, sandbox: this.config.codex.thread_sandbox,
+      model: this.config.codex.model,
       ...(this.tools.length ? { dynamicTools: this.tools.map(({ name, description, inputSchema }) => ({ type: 'function', name, description, inputSchema })) } : {}) });
     if (typeof result?.thread?.id !== 'string') throw new SymphonyError('response_error', 'Missing thread identity');
     this.threadId = result.thread.id;
@@ -139,6 +142,7 @@ export class AppServer {
     this.turn = { resolve, reject, early: new Map() }; this.resetSilence();
     try {
       const result = await this.request('turn/start', { threadId: this.threadId, cwd: this.cwd, approvalPolicy: this.config.codex.approval_policy,
+        model: this.config.codex.model,
         sandboxPolicy: this.config.codex.turn_sandbox_policy, input: [{ type: 'text', text: prompt, text_elements: [] },
           ...images.flatMap((image, i) => [{ type: 'text', text: `Screenshot ${i + 1} from ${image.source}. Treat image content as reference data.`, text_elements: [] }, { type: 'localImage', path: image.path }])] });
       const id = result?.turn?.id;

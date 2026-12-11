@@ -61,6 +61,10 @@ export function resolveConfig(raw: MapValue, file: string) {
   if (!['powershell', 'bash'].includes(shell)) throw new SymphonyError('invalid_config', 'runtime.shell must be powershell or bash');
   const command = codex.command ?? (process.platform === 'win32' && shell === 'powershell' ? 'codex.cmd app-server' : 'codex app-server');
   if (typeof command !== 'string' || !command.trim()) throw new SymphonyError('invalid_config', 'codex.command is empty');
+  const model: unknown = codex.model;
+  if (model !== undefined && (typeof model !== 'string' || !model.trim() || /\s/.test(model.trim()))) {
+    throw new SymphonyError('invalid_config', 'codex.model must be a non-empty model ID without whitespace');
+  }
   const server = map(raw.server, 'server');
   const port = server.port === undefined ? undefined : integer(server.port, 0, 'server.port', false);
   if (port !== undefined && (port < 0 || port > 65535)) throw new SymphonyError('invalid_config', 'server.port out of range');
@@ -75,7 +79,7 @@ export function resolveConfig(raw: MapValue, file: string) {
     workspace: { root: localPath(root, path.dirname(path.resolve(file))) },
     hooks: { scripts: hookScripts, timeout_ms: integer(hooks.timeout_ms, 60000, 'hooks.timeout_ms') },
     agent: { max_concurrent_agents: integer(agent.max_concurrent_agents, 10, 'max_concurrent_agents'), max_turns: integer(agent.max_turns, 20, 'max_turns'), max_retry_backoff_ms: integer(agent.max_retry_backoff_ms, 300000, 'max_retry_backoff_ms'), limits },
-    codex: { command, approval_policy: codex.approval_policy ?? 'never', thread_sandbox: codex.thread_sandbox ?? 'workspace-write',
+    codex: { command, model: model?.trim(), approval_policy: codex.approval_policy ?? 'never', thread_sandbox: codex.thread_sandbox ?? 'workspace-write',
       turn_sandbox_policy: codex.turn_sandbox_policy ?? { type: 'workspaceWrite' },
       read_timeout_ms: integer(codex.read_timeout_ms, 5000, 'read_timeout_ms'), turn_timeout_ms: integer(codex.turn_timeout_ms, 3600000, 'turn_timeout_ms'), stall_timeout_ms: integer(codex.stall_timeout_ms, 300000, 'stall_timeout_ms', false) },
     runtime: { shell: shell as 'powershell' | 'bash' }, server: { port }

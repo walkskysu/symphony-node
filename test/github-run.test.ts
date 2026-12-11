@@ -86,6 +86,9 @@ test('removed dispatch label prevents publication, and errors do not leak raw se
   const f = await fixture(); await f.run.prepare(); f.current.labels = [];
   await assert.rejects(f.tool('github_publish_pull_request', { title: 'Fix', summary: 'Fix' }), { category: 'issue_no_longer_eligible' });
   await f.run.failed(Error('fake-secret-value')); assert.ok(!f.comments[0].body.includes('fake-secret-value')); assert.equal(f.prs.length, 0);
+  await f.run.failed(new SymphonyError('codex_config_error', 'private detail'));
+  assert.match(f.comments[0].body, /Paused/);
+  assert.doesNotMatch(f.comments[0].body, /private detail|retry scheduled/);
 });
 test('automation config requires mandatory checks and distinct dispatch/review/blocked labels', async () => {
   const f = await fixture();

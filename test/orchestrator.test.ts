@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Orchestrator, retryDelay, sortIssues } from '../src/orchestrator.js';
+import { SymphonyError } from '../src/types.js';
 import type { Issue, Tracker, AgentEvent } from '../src/types.js';
 import { startServer } from '../src/server.js';
 import { writeFile, mkdir, access } from 'node:fs/promises';
@@ -14,8 +15,33 @@ async function harness() {
   const tracker: Tracker = { secretEnvironmentNames: [], fetchByStates: async states => { if (fetchError) throw Error('offline'); return issues.filter(i => states.includes(i.state)); }, fetchByIds: async ids => { if (fetchError) throw Error('offline'); return issues.filter(i => ids.includes(i.id)); } };
   const orchestrator = new Orchestrator('unused', { logger: quiet, now: () => now, load: async () => { if (invalid) throw Error('bad yaml'); return current; }, tracker: () => tracker,
     run: (i, _a, _w, _t, signal, emit) => new Promise((resolve, reject) => { jobs.set(i.id, { resolve, reject, signal, emit }); signal.addEventListener('abort', () => reject(Error('canceled')), { once: true }); if (signal.aborted) reject(Error('canceled')); }) });
-  return { orchestrator, jobs, setIssues: (v: Issue[]) => { issues = v; }, advance: (n: number) => { now += n; }, invalid: (b: boolean) => { invalid = b; }, offline: (b: boolean) => { fetchError = b; }, config: current.config, replace: () => { current = structuredClone(current); } };
+  return { orchestrator, jobs, setIssues: (v: Issue[]) => { issues = v; }, advance: (n: number) => { now += n; }, invalid: (b: boolean) => { invalid = b; }, offline: (b: boolean) => { fetchError = b; }, config: current.config, replace: () => { current = structuredClone(current); return current; } };
 }
+test('configuration failure pauses only the affected issue across polls until model changes', async () => {
+  const h = await harness(); await h.orchestrator.start(false);
+  h.jobs.get('1')!.reject(new SymphonyError('codex_config_error', 'model_not_found')); await settle();
+  h.advance(600000); await h.orchestrator.tick();
+  assert.deepEqual(h.orchestrator.snapshot().counts, { running: 0, retrying: 0 });
+  const board = h.orchestrator.snapshot().dashboard;
+  assert.equal(board.issues[0].status, 'blocked');
+  assert.match(board.issues[0].pause_reason!, /model_not_found/);
+  assert.equal(board.activities[0].event, 'worker_paused');
+  h.setIssues([issue(), issue({ id: '2', identifier: 'TEST-2' })]);
+  h.replace().prompt = 'new prompt'; await h.orchestrator.tick();
+  assert.equal(h.orchestrator.snapshot().counts.running, 1);
+  h.replace().config.codex.model = 'replacement'; await h.orchestrator.tick();
+  assert.equal(h.orchestrator.snapshot().counts.running, 2);
+  await h.orchestrator.stop();
+});
+test('manual resume rechecks eligibility without changing tracker labels', async () => {
+  const h = await harness(); await h.orchestrator.start(false);
+  h.jobs.get('1')!.reject(new SymphonyError('codex_config_error')); await settle();
+  h.setIssues([issue({ labels: [] })]);
+  await assert.rejects(h.orchestrator.restartIssue('1'), { category: 'issue_no_longer_eligible' });
+  h.setIssues([issue()]); await h.orchestrator.restartIssue('1'); await settle();
+  assert.equal(h.orchestrator.snapshot().counts.running, 1);
+  await h.orchestrator.stop();
+});
 test('sorting ranks 1..4 before unknown priorities and null timestamps last', () => {
   assert.deepEqual(sortIssues([issue({ id: 'a', priority: 0 }), issue({ id: 'b', priority: 1 }), issue({ id: 'c', priority: 1, created_at: '2025-01-01T00:00:00Z' })]).map(i => i.id), ['c', 'b', 'a']);
   assert.equal(retryDelay(1, 300000), 10000); assert.equal(retryDelay(99, 300000), 300000);

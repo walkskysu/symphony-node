@@ -15,6 +15,7 @@ restartMessage.textContent = '重试会保留已有代码和提交，并解除�
 eventNames.issue_restart_requested = '用户请求重新处理';
 eventNames.issue_images_prepared = '需求截图已读取';
 eventNames.repository_initialized = '空仓库已初始化';
+eventNames.worker_paused = 'Codex 配置错误，已暂停重试';
 restartButton.addEventListener('click', () => requestRestart(false));
 async function requestRestart(revise) {
   if (restarting || !selectedId) return;
@@ -83,6 +84,7 @@ function detailContent() {
   const fields = $('detail-fields'); fields.replaceChildren(); const run = runtime(issue), waiting = retry(issue);
   field(fields, '任务源状态', issue.state); field(fields, '标签', issue.labels.join(' · ') || '无');
   if (issue.repository) field(fields, '所属仓库', issue.repository);
+  if (issue.pause_reason) { field(fields, '暂停原因', issue.pause_reason); field(fields, '恢复方式', '修正 Codex 配置后重新处理，或修改工作流的模型或启动命令。'); }
   if (run) { field(fields, '运行时长', duration((Date.now() - Date.parse(run.started_at)) / 1000)); field(fields, '当前轮次', run.turn_count); field(fields, '最近事件', eventNames[run.last_event] || run.last_event || '正在启动'); field(fields, 'Token', number(run.tokens.total_tokens)); field(fields, '会话', run.session_id || '等待会话启动'); }
   if (waiting) { field(fields, '重试次数', waiting.attempt); field(fields, '下次尝试', time(waiting.due_at)); field(fields, '失败原因', waiting.error || '等待继续'); }
   const url = safeURL(issue.url); $('issue-link').hidden = !url; if (url) $('issue-link').href = url; else $('issue-link').removeAttribute('href');

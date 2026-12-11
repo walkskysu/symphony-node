@@ -29,8 +29,9 @@ agent:
   max_concurrent_agents: 2
   max_turns: 10
 codex:
-  # Use the locally installed CLI compatible with the configured model.
-  command: '& ''C:/aisrc/Symphony/.symphony/codex-runtime/node_modules/.bin/codex.cmd'' app-server'
+  # Optional override for Symphony. Omit to inherit the global CLI model.
+  # model: gpt-6.2-astra
+  command: 'codex.cmd app-server'
   approval_policy: never
   read_timeout_ms: 30000
   thread_sandbox: workspace-write

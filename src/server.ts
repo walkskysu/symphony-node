@@ -29,7 +29,7 @@ export async function startServer(orchestrator: Orchestrator, port: number) {
       if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d*$/.test(id)) { error(400, 'invalid_issue_id'); return; }
       void orchestrator.restartIssue(id, revise).then(() => send(202, { queued: true, issue_id: id }), e => {
         const code = e instanceof SymphonyError ? e.category : 'restart_failed';
-        error(code === 'issue_not_found' ? 404 : ['revision_pr_unavailable', 'issue_running', 'issue_closed', 'issue_in_review', 'issue_has_pull_request', 'assignee_mismatch', 'restart_unsupported'].includes(code) ? 409 : 503, code);
+        error(code === 'issue_not_found' ? 404 : ['issue_no_longer_eligible', 'revision_pr_unavailable', 'issue_running', 'issue_closed', 'issue_in_review', 'issue_has_pull_request', 'assignee_mismatch', 'restart_unsupported'].includes(code) ? 409 : 503, code);
       }); return;
     }
     if (route === '/api/v1/refresh') {
@@ -47,6 +47,8 @@ export async function startServer(orchestrator: Orchestrator, port: number) {
       const identifier = route.slice('/api/v1/'.length);
       const running = state.running.find(r => r.issue_identifier === identifier), retry = state.retrying.find(r => r.issue_identifier === identifier);
       if (running || retry) { send(200, { issue_identifier: identifier, issue_id: (running ?? retry)!.issue_id, status: running ? 'running' : 'retrying', running: running ?? null, retry: retry ?? null }); return; }
+      const paused = state.dashboard.issues.find(i => i.identifier === identifier && i.pause_reason);
+      if (paused) { send(200, { issue_identifier: identifier, issue_id: paused.id, status: 'paused', error: paused.pause_reason }); return; }
       error(404, 'issue_not_found'); return;
     }
     error(404, 'not_found');
