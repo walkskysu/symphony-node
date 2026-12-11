@@ -9,6 +9,20 @@ import { WorkspaceManager } from './workspace.js';
 
 interface Ownership { repository: string; issueId: string; branch: string; base: string; baseSha?: string }
 export interface PublishResult { sha: string; branch: string; checks: string }
+export function gitDiagnostic(stderr: string, token: string): string {
+  let detail = stderr.replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/(?:proxy-)?authorization\s*:[^\r\n]*/gi, 'Authorization: [redacted]')
+    .replace(/(https?:\/\/)[^\s/]+@/gi, '$1[redacted]@')
+    .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1?[redacted]')
+    .replace(/\b(?:gh[pousr]_|github_pat_)[a-z0-9_]+/gi, '[redacted]');
+  if (token) {
+    for (const value of [Buffer.from('x-access-token:' + token).toString('base64'), encodeURIComponent(token), token]) {
+      detail = detail.replaceAll(value, '[redacted]');
+    }
+  }
+  return detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(-1500);
+}
+
 export class GitWorkspace {
   private ownership!: Ownership;
   private get branch() { return `symphony/issue-${this.number}`; }
@@ -26,8 +40,40 @@ export class GitWorkspace {
     this.context.signal.throwIfAborted(); await new WorkspaceManager(this.config).validate(this.context.workspace);
     const result = await executeFile('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'http.followRedirects=false',
       '-c', `user.name=${this.automation.authorName}`, '-c', `user.email=${this.automation.authorEmail}`, ...args], this.options(auth));
-    if (!allowed.includes(result.code)) throw new SymphonyError('git_failed', `git ${args[0]} failed (exit ${result.code}); check repository access, branch history and Git installation`);
+    if (!allowed.includes(result.code)) {
+      const detail = gitDiagnostic(result.stderr, this.token);
+      throw new SymphonyError('git_failed', `git ${args[0]} failed (exit ${result.code})${detail ? ': ' + detail : ''}`);
+    }
     return result.stdout.trim();
+  }
+  private async fetchBase(base: string, allowInit: boolean) {
+    const ref = `refs/heads/${base}`;
+    const fetch = () => this.git(['fetch', '--no-tags', this.remote, ref], true);
+    try { await fetch(); return; }
+    catch (error) {
+      if (!allowInit || !(error instanceof SymphonyError) || error.category !== 'git_failed') throw error;
+      // A failed fetch alone is never evidence of an empty repository.
+      const refs = await this.git(['ls-remote', '--refs', this.remote], true);
+      if (refs) {
+        if (refs.split('\n').some(line => line.endsWith('\t' + ref))) {
+          await fetch(); return;
+        }
+        throw error;
+      }
+    }
+    // mktree reads closed stdin. The root commit never includes the workspace or index.
+    const tree = await this.git(['mktree']);
+    const sha = await this.git(['commit-tree', tree, '-m', 'Initialize repository']);
+    try {
+      // A parentless commit cannot fast-forward an existing branch.
+      await this.git(['push', this.remote, `${sha}:${ref}`], true);
+      this.context.log('repository_initialized', { base, sha });
+    } catch (error) {
+      if (!(error instanceof SymphonyError) || error.category !== 'git_failed') throw error;
+      // A concurrent initializer may have won. Otherwise retain the push diagnostic.
+      if (!await this.git(['ls-remote', '--refs', this.remote, ref], true)) throw error;
+    }
+    await fetch();
   }
   private async saveOwnership() {
     const file = path.join(this.context.workspace, '.git', 'symphony-owner.json');
@@ -55,7 +101,7 @@ export class GitWorkspace {
     const origin = await this.git(['config', '--get', 'remote.origin.url'], false, [0, 1]);
     if (!origin) await this.git(['remote', 'add', 'origin', this.remote]);
     else if (origin !== this.remote) throw new SymphonyError('git_remote_mismatch');
-    await this.git(['fetch', '--no-tags', this.remote, `refs/heads/${base}`], true);
+    await this.fetchBase(base, !syncRemote && !this.ownership.baseSha);
     if (!this.ownership.baseSha) { this.ownership.baseSha = await this.git(['rev-parse', 'FETCH_HEAD']); await this.saveOwnership(); }
     const local = await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${this.branch}`], false, [0, 1]);
     if (!local) {

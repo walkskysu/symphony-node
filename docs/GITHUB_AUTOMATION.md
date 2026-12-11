@@ -60,7 +60,9 @@ npm start -- .\examples\WORKFLOW.github-auto.md
 
 ## 执行与失败恢复
 
-- 分支固定为 `symphony/issue-<number>`，明确推送此单一分支，不 force-push、不推送默认分支。
+- 首次准备任务时，如果拉取基准分支失败，Symphony 会用 `git ls-remote --refs` 查询远端。只有查询成功且没有任何引用时，才创建一个不含文件的初始提交，并推送到 `base_branch`（默认采用 GitHub 默认分支）。这一步发生在运行 Codex 和项目检查之前，成功时记录 `repository_initialized`。若其他任务抢先创建了该分支，则拉取远端结果继续。已有分支或标签的仓库不会自动补建缺失分支。
+- 任务代码只推送到 `symphony/issue-<number>`，不强制推送。若初始化被分支规则拒绝，可由有权限的维护者创建首次提交后重试。
+- `git_failed` 包含 Git 子命令、退出码和最多 1500 个字符的标准错误摘要。日志会遮盖自动化令牌、认证头、HTTP(S) 地址中的凭据和查询参数。
 - 仓库 `.git/symphony-owner.json` 保存仓库、任务、分支和原始基线。重试复用已有提交和未提交修改，不 hard reset。
 - 检查成功后提交未忽略的工作区变更；已有提交也会重新检查后再推送。仓库应正确配置 `.gitignore`，避免提交依赖/构建产物。检测到已跟踪或未忽略的 `.env*`（除 example/sample）时拒绝发布。
 - GitHub token 仅供主进程 HTTP 和短暂的宿主 Git 认证使用。它不放进 clone URL、命令行参数、Git 配置文件，也不传给 Codex/钩子/测试命令。Git 通过进程专属配置环境接收认证头。

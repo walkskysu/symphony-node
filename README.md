@@ -79,6 +79,8 @@ npm start -- .\examples\WORKFLOW.linear.md
 
 使用 [examples/WORKFLOW.github-auto.md](examples/WORKFLOW.github-auto.md)，填写 `provider.repo` 和项目真实的 `automation.test_command`。需要安装依赖时配置 `hooks.before_run`（例如 `npm ci`）。主进程自动准备 Git 仓库，无需克隆钩子。
 
+空仓库无需手动创建 README。首次处理 Issue 时，Symphony 会先在基准分支上创建一个不含文件的初始提交，再从该提交创建任务分支。已有分支或标签时不会自动初始化。
+
 `.env` 的 fine-grained PAT 需要目标仓库的 **Contents、Issues、Pull requests 三项 Read and write** 权限，详见 [GitHub 权限文档](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)。
 
 ```powershell

@@ -14,6 +14,7 @@ restartMessage.id = 'restart-message';
 restartMessage.textContent = '重试会保留已有代码和提交，并解除阻塞、恢复调度。'; restartButton.before(restartMessage);
 eventNames.issue_restart_requested = '用户请求重新处理';
 eventNames.issue_images_prepared = '需求截图已读取';
+eventNames.repository_initialized = '空仓库已初始化';
 restartButton.addEventListener('click', () => requestRestart(false));
 async function requestRestart(revise) {
   if (restarting || !selectedId) return;
